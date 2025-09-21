@@ -1,7 +1,7 @@
 // src/file-processor-server.ts
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
@@ -16,8 +16,7 @@ class FileProcessorMCPServer {
       },
       {
         capabilities: {
-          tools: {},
-          resources: {}
+          tools: {}
         }
       }
     );
@@ -26,28 +25,28 @@ class FileProcessorMCPServer {
   }
 
   private setupTools() {
-    this.server.setRequestHandler('tools/call', async (request: CallToolRequest) => {
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
 
       switch (name) {
         case 'parse_vtt_transcript':
-          return await this.parseVttTranscript(args?.content || args?.filePath);
-        
+          return await this.parseVttTranscript((args as any)?.content || (args as any)?.filePath);
+
         case 'clean_transcript_text':
-          return await this.cleanTranscriptText(args?.content);
-        
+          return await this.cleanTranscriptText((args as any)?.content);
+
         case 'extract_speakers':
-          return await this.extractSpeakers(args?.content);
-        
+          return await this.extractSpeakers((args as any)?.content);
+
         case 'save_temp_file':
-          return await this.saveTempFile(args?.content, args?.extension);
-        
+          return await this.saveTempFile((args as any)?.content, (args as any)?.extension);
+
         default:
           throw new Error(`Unknown tool: ${name}`);
       }
     });
 
-    this.server.setRequestHandler('tools/list', async () => {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       return {
         tools: [
           {
@@ -122,7 +121,7 @@ class FileProcessorMCPServer {
   private async parseVttTranscript(contentOrPath: string) {
     try {
       let content: string;
-      
+
       if (contentOrPath.includes('WEBVTT') || contentOrPath.includes('-->')) {
         // It's content
         content = contentOrPath;
@@ -134,12 +133,12 @@ class FileProcessorMCPServer {
       // Parse VTT format
       const lines = content.split('\n');
       const transcript: Array<{timestamp: string, text: string, speaker?: string}> = [];
-      
+
       let currentEntry: any = {};
-      
+
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
-        
+
         if (line.includes('-->')) {
           currentEntry.timestamp = line;
         } else if (line && !line.startsWith('WEBVTT') && !line.match(/^\d+$/)) {
@@ -151,7 +150,7 @@ class FileProcessorMCPServer {
           } else {
             currentEntry.text = line;
           }
-          
+
           if (currentEntry.timestamp) {
             transcript.push({...currentEntry});
             currentEntry = {};
@@ -159,7 +158,7 @@ class FileProcessorMCPServer {
         }
       }
 
-      const fullText = transcript.map(entry => 
+      const fullText = transcript.map(entry =>
         entry.speaker ? `${entry.speaker}: ${entry.text}` : entry.text
       ).join('\n\n');
 
@@ -235,7 +234,7 @@ class FileProcessorMCPServer {
       const tempDir = '/tmp';
       const fileName = `transcript_${Date.now()}.${extension}`;
       const filePath = path.join(tempDir, fileName);
-      
+
       await fs.writeFile(filePath, content);
 
       return {

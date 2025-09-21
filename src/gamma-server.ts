@@ -1,7 +1,7 @@
 // src/gamma-server.ts
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import axios from 'axios';
 import * as dotenv from 'dotenv';
 dotenv.config();
@@ -33,7 +33,7 @@ class GammaMCPServer {
   }
 
   private setupTools() {
-    this.server.setRequestHandler('tools/call', async (request: CallToolRequest) => {
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
 
       switch (name) {
@@ -41,7 +41,7 @@ class GammaMCPServer {
           return await this.createPresentation(args);
         
         case 'get_presentation':
-          return await this.getPresentation(args?.id);
+          return await this.getPresentation((args as any)?.id);
         
         case 'list_templates':
           return await this.listTemplates();
@@ -51,7 +51,7 @@ class GammaMCPServer {
       }
     });
 
-    this.server.setRequestHandler('tools/list', async () => {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       return {
         tools: [
           {

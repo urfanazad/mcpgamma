@@ -1,26 +1,39 @@
 // src/onedrive-server.ts
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Client } from '@microsoft/microsoft-graph-client';
-import { AuthenticationProvider } from '@microsoft/microsoft-graph-client';
 import { ConfidentialClientApplication } from '@azure/msal-node';
+import { z } from 'zod';
 import * as dotenv from 'dotenv';
+
 dotenv.config();
 
-interface OneDriveConfig {
-  clientId: string;
-  clientSecret: string;
-  tenantId: string;
-}
+// Input schemas
+const SearchTranscriptsSchema = z.object({
+  query: z.string().default('transcript')
+});
+
+const DownloadFileSchema = z.object({
+  fileId: z.string()
+});
+
+const ListRecentFilesSchema = z.object({
+  days: z.number().default(7)
+});
 
 class OneDriveMCPServer {
   private server: Server;
   private graphClient: Client | null = null;
-  private config: OneDriveConfig;
+  private config: {
+    clientId: string;
+    clientSecret: string;
+    tenantId: string;
+  };
 
-  constructor(config: OneDriveConfig) {
+  constructor(config: any) {
     this.config = config;
+    
     this.server = new Server(
       {
         name: 'onedrive-server',
@@ -28,8 +41,7 @@ class OneDriveMCPServer {
       },
       {
         capabilities: {
-          tools: {},
-          resources: {}
+          tools: {}
         }
       }
     );
@@ -40,51 +52,73 @@ class OneDriveMCPServer {
   private async getGraphClient(): Promise<Client> {
     if (this.graphClient) return this.graphClient;
 
-    const clientApp = new ConfidentialClientApplication({
-      auth: {
-        clientId: this.config.clientId,
-        clientSecret: this.config.clientSecret,
-        authority: `https://login.microsoftonline.com/${this.config.tenantId}`
+    try {
+      const clientApp = new ConfidentialClientApplication({
+        auth: {
+          clientId: this.config.clientId,
+          clientSecret: this.config.clientSecret,
+          authority: `https://login.microsoftonline.com/${this.config.tenantId}`
+        }
+      });
+
+      const clientCredentialRequest = {
+        scopes: ['https://graph.microsoft.com/.default']
+      };
+
+      const response = await clientApp.acquireTokenByClientCredential(clientCredentialRequest);
+      
+      if (!response?.accessToken) {
+        throw new Error('Failed to acquire access token');
       }
-    });
 
-    const clientCredentialRequest = {
-      scopes: ['https://graph.microsoft.com/.default']
-    };
+      this.graphClient = Client.initWithMiddleware({
+        authProvider: {
+          getAccessToken: async () => response.accessToken
+        }
+      });
 
-    const response = await clientApp.acquireTokenByClientCredential(clientCredentialRequest);
-    
-    this.graphClient = Client.initWithMiddleware({
-      authProvider: {
-        getAccessToken: async () => response?.accessToken || ''
-      }
-    });
-
-    return this.graphClient;
+      return this.graphClient;
+    } catch (error) {
+      throw new Error(
+        `Failed to initialize Graph client: ${error}`
+      );
+    }
   }
 
-  private setupTools() {
-    // Search for transcript files
-    this.server.setRequestHandler('tools/call', async (request: CallToolRequest) => {
-      const { name, arguments: args } = request.params;
+  private setupTools(): void {
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      try {
+        const { name, arguments: args } = request.params;
 
-      switch (name) {
-        case 'search_transcripts':
-          return await this.searchTranscripts(args?.query || 'transcript');
-        
-        case 'download_file':
-          return await this.downloadFile(args?.fileId);
-        
-        case 'list_recent_files':
-          return await this.listRecentFiles(args?.days || 7);
-        
-        default:
-          throw new Error(`Unknown tool: ${name}`);
+        switch (name) {
+          case 'search_transcripts': {
+            const parsed = SearchTranscriptsSchema.parse(args || {});
+            return await this.searchTranscripts(parsed.query);
+          }
+          case 'download_file': {
+            const parsed = DownloadFileSchema.parse(args || {});
+            return await this.downloadFile(parsed.fileId);
+          }
+          case 'list_recent_files': {
+            const parsed = ListRecentFilesSchema.parse(args || {});
+            return await this.listRecentFiles(parsed.days);
+          }
+          default:
+            throw new Error(
+              `Unknown tool: ${name}`
+            );
+        }
+      } catch (error) {
+        if (error instanceof z.ZodError) {
+          throw new Error(
+            `Invalid parameters: ${error.message}`
+          );
+        }
+        throw error;
       }
     });
 
-    // List available tools
-    this.server.setRequestHandler('tools/list', async () => {
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       return {
         tools: [
           {
@@ -138,37 +172,31 @@ class OneDriveMCPServer {
     try {
       const client = await this.getGraphClient();
       
-      // Search for transcript files
       const searchResults = await client
-        .api(`/me/drive/root/search(q='${query}')`)
+        .api(`/me/drive/root/search(q='${encodeURIComponent(query)}')`)
         .filter("file ne null")
         .get();
 
-      const transcriptFiles = searchResults.value.filter((file: any) => 
-        file.name.toLowerCase().includes('transcript') || 
+      const transcriptFiles = searchResults.value.filter((file: any) =>
+        file.name.toLowerCase().includes('transcript') ||
         file.name.endsWith('.vtt') ||
         file.name.endsWith('.txt')
       );
 
       return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              found: transcriptFiles.length,
-              files: transcriptFiles.map((file: any) => ({
-                id: file.id,
-                name: file.name,
-                size: file.size,
-                lastModified: file.lastModifiedDateTime,
-                webUrl: file.webUrl
-              }))
-            }, null, 2)
-          }
-        ]
+        found: transcriptFiles.length,
+        files: transcriptFiles.map((file: any) => ({
+          id: file.id,
+          name: file.name,
+          size: file.size,
+          lastModified: file.lastModifiedDateTime,
+          webUrl: file.webUrl
+        }))
       };
     } catch (error) {
-      throw new Error(`Failed to search transcripts: ${error}`);
+      throw new Error(
+        `Failed to search transcripts: ${error}`
+      );
     }
   }
 
@@ -181,15 +209,13 @@ class OneDriveMCPServer {
         .get();
 
       return {
-        content: [
-          {
-            type: 'text',
-            text: fileContent.toString()
-          }
-        ]
+        content: fileContent.toString(),
+        fileId: fileId
       };
     } catch (error) {
-      throw new Error(`Failed to download file: ${error}`);
+      throw new Error(
+        `Failed to download file: ${error}`
+      );
     }
   }
 
@@ -197,7 +223,7 @@ class OneDriveMCPServer {
     try {
       const client = await this.getGraphClient();
       const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      
+
       const recentFiles = await client
         .api('/me/drive/root/children')
         .filter(`lastModifiedDateTime ge ${cutoffDate}`)
@@ -205,38 +231,41 @@ class OneDriveMCPServer {
         .get();
 
       return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              files: recentFiles.value.map((file: any) => ({
-                id: file.id,
-                name: file.name,
-                lastModified: file.lastModifiedDateTime,
-                type: file.file ? 'file' : 'folder'
-              }))
-            }, null, 2)
-          }
-        ]
+        files: recentFiles.value.map((file: any) => ({
+          id: file.id,
+          name: file.name,
+          lastModified: file.lastModifiedDateTime,
+          type: file.file ? 'file' : 'folder'
+        }))
       };
     } catch (error) {
-      throw new Error(`Failed to list recent files: ${error}`);
+      throw new Error(
+        `Failed to list recent files: ${error}`
+      );
     }
   }
 
-  async run() {
+  async run(): Promise<void> {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
     console.error('OneDrive MCP Server running on stdio');
   }
 }
 
+// Validate environment variables
+const requiredEnvVars = ['AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TENANT_ID'];
+const missingVars = requiredEnvVars.filter(varName => !process.env[varName]);
+
+if (missingVars.length > 0) {
+  console.error(`Missing required environment variables: ${missingVars.join(', ')}`);
+  process.exit(1);
+}
+
 // Start server
-const oneDriveConfig: OneDriveConfig = {
+const server = new OneDriveMCPServer({
   clientId: process.env.AZURE_CLIENT_ID!,
   clientSecret: process.env.AZURE_CLIENT_SECRET!,
   tenantId: process.env.AZURE_TENANT_ID!
-};
+});
 
-const server = new OneDriveMCPServer(oneDriveConfig);
 server.run().catch(console.error);

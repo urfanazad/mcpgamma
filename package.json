@@ -4,19 +4,29 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
+    "clean": "rm -rf dist",
+    "rebuild": "npm run clean && npm run build",
     "start:onedrive": "node dist/onedrive-server.js",
     "start:gamma": "node dist/gamma-server.js",
-    "start:processor": "node dist/file-processor-server.js"
+    "start:processor": "node dist/file-processor-server.js",
+    "start:unified": "node dist/unified-mcp-server.js",
+    "start:all": "concurrently \"npm run start:onedrive\" \"npm run start:gamma\" \"npm run start:processor\"",
+    "dev": "tsc --watch"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "latest",
-    "@azure/msal-node": "^2.0.0",
-    "@microsoft/microsoft-graph-client": "^3.0.0",
-    "axios": "^1.6.0",
-    "dotenv": "^16.0.0"
+    "@azure/msal-node": "^2.13.0",
+    "@microsoft/microsoft-graph-client": "^3.0.7",
+    "@modelcontextprotocol/sdk": "^0.5.0",
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^20.14.0",
+    "concurrently": "^8.2.2",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
   }
 }
